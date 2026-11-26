@@ -7,7 +7,7 @@ homepage = "https://github.com/jacobwilliams/ddeabm"
 keywords = ["ODE", "Ordinary Differential Equations", "ODE solver", "Adams-Bashforth-Moulton", "root finding", "DEPAC", "SLATEC"]
 
 [dependencies]
-roots-fortran = { git = "https://github.com/jacobwilliams/roots-fortran", rev = "1.1.0" }
+roots-fortran = { git = "https://github.com/jacobwilliams/roots-fortran", rev = "1.6.0" }
 
 [dev-dependencies]
 pyplot-fortran = { git = "https://github.com/jacobwilliams/pyplot-fortran", rev = "3.2.0" }
