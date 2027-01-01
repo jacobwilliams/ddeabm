@@ -991,7 +991,10 @@ contains
 !  Wrapper routine for [[ddeabm]], with event finding.
 !  It will integrate until `g(t,x)=0` or `t=tmax` (whichever comes first).
 !  Note that a root at the initial time is ignored (user should check for
-!  this manually)
+!  this manually). The initial time is considered to be a root if the event
+!  function is zero there (`|g|` within the root tolerance), or if it changes
+!  sign within the root tolerance (in time) of it, as it can when starting
+!  from a root located by a previous call.
 !
 !  If starting a new problem, must first call `me%first_call()`.
 !
@@ -1060,6 +1063,9 @@ contains
       real(wp) :: t2          !! final time of an interval
       integer :: mode         !! local copy of integration_mode
       logical :: first        !! flag for the first interval
+      logical :: ignore_start !! if a root within the root tolerance (in time) of
+                              !! the initial time `t_start` is ignored (not continuing)
+      real(wp) :: t_start     !! the initial time (if `ignore_start`)
       logical :: fixed_step   !! if reporting at the fixed step size `tstep`
       logical :: continuing   !! local copy of optional `continue` argument
       logical :: resuming     !! if the rest of the last step must be checked first
@@ -1214,6 +1220,10 @@ contains
          if (mode == 2 .and. .not. continuing) call me%report(t, y)  !initial point
       end if
       first = .true.  ! to ignore a root at the start of the first interval
+      ! for a new start, also ignore a crossing within the root
+      ! tolerance (in time) of the initial time (see locate_root):
+      ignore_start = .not. continuing
+      t_start = t1
 
       do
 
@@ -1435,6 +1445,17 @@ contains
                           iflag=iflag, &
                           fax=ga, &
                           fbx=gb)
+         if (iflag == 0 .and. ignore_start) then
+            if (direction*(tzero - t_start) <= root_time_offset(t_start, me%tol)) then
+               ! a root at the initial time: ignore it. this is not determined
+               ! only by |g| at the initial time, since the root tolerance is
+               ! applied to the time by the root finder: at a root located by a
+               ! previous call (which can be just before the crossing), |g| can
+               ! be much larger than the tolerance if the function changes quickly.
+               found = .false.
+               return
+            end if
+         end if
          if (iflag == 0) then ! root found at tzero
             idid = 1000 ! root found
             !evaluate again to get the final state for output:
@@ -1594,7 +1615,10 @@ contains
 !  Wrapper routine for [[ddeabm]], with event finding for multiple functions.
 !  It will integrate until any `g(t,x)=0` or `t=tmax` (whichever comes first).
 !  Note that a root at the initial time is ignored (user should check for
-!  this manually)
+!  this manually). The initial time is considered to be a root if the event
+!  function is zero there (`|g|` within the root tolerance), or if it changes
+!  sign within the root tolerance (in time) of it, as it can when starting
+!  from a root located by a previous call.
 !
 !  If starting a new problem, must first call `me%first_call()`.
 !
@@ -1668,6 +1692,9 @@ contains
       integer :: mode         !! local copy of integration_mode
       integer :: ig           !! `gfunc` to compute in `zeroin_func`
       logical :: first        !! flag for the first interval
+      logical :: ignore_start !! if a root within the root tolerance (in time) of
+                              !! the initial time `t_start` is ignored (not continuing)
+      real(wp) :: t_start     !! the initial time (if `ignore_start`)
       logical :: fixed_step   !! if reporting at the fixed step size `tstep`
       logical :: continuing   !! local copy of optional `continue` argument
       logical :: resuming     !! if the rest of the last step must be checked first
@@ -1829,6 +1856,10 @@ contains
          if (mode == 2 .and. .not. continuing) call me%report(t, y)  !initial point
       end if
       first = .true.  ! to ignore a root at the start of the first interval
+      ! for a new start, also ignore a crossing within the root
+      ! tolerance (in time) of the initial time (see locate_root):
+      ignore_start = .not. continuing
+      t_start = t1
 
       do
 
@@ -2076,6 +2107,17 @@ contains
                              iflag=iflag, &
                              fax=ga(i), &
                              fbx=gb(i))
+            if (iflag == 0 .and. ignore_start) then
+               if (direction*(tzero - t_start) <= root_time_offset(t_start, me%tol(i))) then
+                  ! a root at the initial time: ignore it. this is not determined
+                  ! only by |g| at the initial time, since the root tolerance is
+                  ! applied to the time by the root finder: at a root located by a
+                  ! previous call (which can be just before the crossing), |g| can
+                  ! be much larger than the tolerance if the function changes quickly.
+                  root_found(i) = .false.
+                  cycle
+               end if
+            end if
             if (iflag == 0) then ! root found at tzero
                if (ibest == 0 .or. direction*(tzero - tbest) < 0.0_wp) then
                   ! this is an earlier root so use it
@@ -2091,6 +2133,12 @@ contains
                                  trim(adjustl(istr)), 0, 0)
             end if
          end do
+
+         if (.not. any(root_found)) then
+            ! the only roots were at the initial time, and were ignored
+            found = .false.
+            return
+         end if
 
          if (ibest > 0) then
             idid = 1000 + ibest  ! root found
@@ -4157,6 +4205,30 @@ contains
       end subroutine lower_order
 
    end subroutine dsteps
+!*****************************************************************************************
+
+!*****************************************************************************************
+!>
+!  The largest distance in time between a root of an event function
+!  returned by the root finder and the actual crossing.
+!
+!  The root finder (Brent's method) stops when the interval containing the
+!  root satisfies `|c-b| <= 2*tol1`, where `tol1 = 2*eps*|b| + 0.5*tol`, and
+!  returns `b`. So a crossing within this distance of `t` cannot be
+!  distinguished from a root at `t`.
+
+   pure function root_time_offset(t, tol) result(dt)
+
+      implicit none
+
+      real(wp), intent(in) :: t    !! the time of the root
+      real(wp), intent(in) :: tol  !! the root tolerance (`me%tol`)
+      real(wp)             :: dt   !! the distance (>0)
+
+      dt = abs(tol) + 4.0_wp*epsilon(1.0_wp)*abs(t)
+      if (dt == 0.0_wp) dt = tiny(1.0_wp)
+
+   end function root_time_offset
 !*****************************************************************************************
 
 !*****************************************************************************************

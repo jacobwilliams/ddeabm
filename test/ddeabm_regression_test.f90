@@ -378,6 +378,51 @@ program ddeabm_regression_test
    end do
 
    !-------------------------------------------------------------------
+   write (*, '(/A)') '11. a new problem started at a root found with a fast crossing ignores it'
+   ! a root at the initial time is ignored. previously, this was only determined by
+   ! |g| <= root_tol at the initial time, so starting a new problem (first_call) from
+   ! a root located by a previous call found the same root again when g changes
+   ! quickly. a crossing within the root tolerance (in time) of it is now ignored.
+   ! a root after that is still found.
+   do i = 1, size(k_steep_vals)
+      do j = 1, size(root_tol_vals)
+         k_steep = k_steep_vals(i)
+         root_tol = sc(root_tol_vals(j))
+         write (istr, '(A,ES7.0,A,ES7.0)') 'k=', k_steep, ', root_tol=', root_tol_vals(j)
+         ! scalar: locate the root at pi/2, then start a new problem from it:
+         call se%initialize_event(2, 10000, osc, [tol], [tol], g_steep, root_tol)
+         call se%first_call()
+         t = 0.0_wp; y = y0
+         call se%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gval)
+         ok = idid == 1000 .and. abs(t - pi2) < etol + 10.0_wp*root_tol
+         call se%first_call()
+         call se%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gval)
+         ok = ok .and. idid == 1000 .and. abs(t - 3.0_wp*pi2) < etol + 10.0_wp*root_tol
+         call check('scalar, '//trim(istr)//': restart at root pi/2 -> next root 3pi/2', ok)
+         ! vector:
+         call sv%initialize_event(2, 10000, osc, [tol], [tol], 1, g_steep_vec, [root_tol])
+         call sv%first_call()
+         t = 0.0_wp; y = y0
+         call sv%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gv(1:1))
+         ok = idid == 1001 .and. abs(t - pi2) < etol + 10.0_wp*root_tol
+         call sv%first_call()
+         call sv%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gv(1:1))
+         ok = ok .and. idid == 1001 .and. abs(t - 3.0_wp*pi2) < etol + 10.0_wp*root_tol
+         call check('vector, '//trim(istr)//': restart at root pi/2 -> next root 3pi/2', ok)
+         ! a root shortly after the initial time (but not within the tolerance) is found:
+         call se%first_call()
+         t = pi2 - 100.0_wp*root_tol - etol; y = [cos(t), -sin(t)]
+         call se%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gval)
+         ok = idid == 1000 .and. abs(t - pi2) < etol + 10.0_wp*root_tol
+         call sv%first_call()
+         t = pi2 - 100.0_wp*root_tol - etol; y = [cos(t), -sin(t)]
+         call sv%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gv(1:1))
+         ok = ok .and. idid == 1001 .and. abs(t - pi2) < etol + 10.0_wp*root_tol
+         call check('scalar and vector, '//trim(istr)//': root just after the start is found', ok)
+      end do
+   end do
+
+   !-------------------------------------------------------------------
    write (*, '(A)') ''
    if (n_failed > 0) then
       write (*, '(A,I0,A)') 'FAILED: ', n_failed, ' check(s) failed'
