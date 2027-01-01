@@ -1207,6 +1207,11 @@ contains
 
       call me%set_working_tols()
 
+      ! for a new start, ignore a crossing within the root tolerance (in time)
+      ! of the initial time (see locate_root). note: this must be set before
+      ! check_rest_of_last_step, which also uses locate_root.
+      ignore_start = .not. continuing
+      t_start = t
       if (resuming) then
          ! the last step was only checked for events up to the
          ! root that was found, so check the rest of it first:
@@ -1220,10 +1225,6 @@ contains
          if (mode == 2 .and. .not. continuing) call me%report(t, y)  !initial point
       end if
       first = .true.  ! to ignore a root at the start of the first interval
-      ! for a new start, also ignore a crossing within the root
-      ! tolerance (in time) of the initial time (see locate_root):
-      ignore_start = .not. continuing
-      t_start = t1
 
       do
 
@@ -1843,6 +1844,11 @@ contains
 
       call me%set_working_tols()
 
+      ! for a new start, ignore a crossing within the root tolerance (in time)
+      ! of the initial time (see locate_root). note: this must be set before
+      ! check_rest_of_last_step, which also uses locate_root.
+      ignore_start = .not. continuing
+      t_start = t
       if (resuming) then
          ! the last step was only checked for events up to the
          ! root that was found, so check the rest of it first:
@@ -1856,10 +1862,6 @@ contains
          if (mode == 2 .and. .not. continuing) call me%report(t, y)  !initial point
       end if
       first = .true.  ! to ignore a root at the start of the first interval
-      ! for a new start, also ignore a crossing within the root
-      ! tolerance (in time) of the initial time (see locate_root):
-      ignore_start = .not. continuing
-      t_start = t1
 
       do
 
