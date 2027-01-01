@@ -301,6 +301,44 @@ contains
       call go(20.0_wp)
       call check('crossing within the tolerance of the start: ignored, next root', root_at(3.0_wp*pi2, rt))
 
+      ! stop at a tmax before a root, but within the root tolerance of it. it has not
+      ! been found yet, so it must be when continuing (with or without `continue`):
+      do i = 1, 2
+         call setup([ev_time], rt, slopes=[merge(1.0_wp, 1.0e6_wp, i == 1)], taus=[1.0_wp])
+         do n = 1, 2
+            call start(0.0_wp)
+            call go(1.0_wp - 0.5_wp*rt)
+            ok = stopped_at(1.0_wp - 0.5_wp*rt)
+            call go(3.0_wp, cont=n == 1)
+            ok = ok .and. root_at(1.0_wp, rt)
+            call go(3.0_wp, cont=.true.)
+            call check('tmax within the tolerance before a root ('//merge('slow', 'fast', i == 1)// &
+                       ' crossing), then '//trim(merge('continue  ', 'call again', n == 1))//': root is found once', &
+                       ok .and. stopped_at(3.0_wp))
+         end do
+      end do
+
+      ! the first call is interrupted before taking a step (the tolerances are too
+      ! small): the root at the initial time is still ignored after resuming.
+      do i = 1, 2
+         call setup([ev_x1], rt, slopes=[merge(1.0_wp, 1.0e6_wp, i == 1)], int_tol=0.0_wp)
+         call start(pi2 - 0.5_wp*rt)
+         tr = dir*t
+         call go(20.0_wp)
+         ok = idid == -2 .and. dir*t == tr
+         do n = 1, 20
+            if (idid /= -2) exit
+            if (vector) then
+               call sv%resume_integration()
+            else
+               call se%resume_integration()
+            end if
+            call go(20.0_wp)
+         end do
+         call check('root at the start ('//merge('slow', 'fast', i == 1)// &
+                    ' crossing), interrupted and resumed: ignored, next root', ok .and. root_at(3.0_wp*pi2, rt))
+      end do
+
       ! at large times, where roundoff in the time is larger than the root tolerance
       ! (using many start times, since the effect of the roundoff varies):
       call setup([ev_x1], 0.0_wp, slopes=[1.0e8_wp])
@@ -444,6 +482,22 @@ contains
          call check('two close roots, function '//achar(48 + i)//' first: tmax between them', &
                     ok .and. stopped_at(3.0_wp))
       end do
+
+      ! the second root can be anywhere relative to the end of the integration step
+      ! with the first root, including just after it (within the root tolerance):
+      ok = .true.
+      do i = 1, 200
+         tr = 1.003_wp + i*0.5e-3_wp
+         call setup([ev_time, ev_time], 1.0e-3_wp, taus=[1.0_wp, tr])
+         call start(0.0_wp)
+         call go(3.0_wp)
+         ok = ok .and. root_at(1.0_wp, 1.0e-3_wp, ifun=1)
+         call go(3.0_wp, cont=.true.)
+         ok = ok .and. root_at(tr, 1.0e-3_wp, ifun=2)
+         call go(3.0_wp, cont=.true.)
+         ok = ok .and. stopped_at(3.0_wp)
+      end do
+      call check('second root just after the end of the step with the first one', ok)
 
       ! a function with a root at the start does not hide the other one:
       call setup([ev_time, ev_time], tiny_tol, taus=[0.0_wp, 1.0e-3_wp])
