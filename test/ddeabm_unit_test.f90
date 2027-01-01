@@ -919,13 +919,14 @@ program ddeabm_unit_test
    call check('invalid integration_mode: idid=-33', idid == -33)
    call se%integrate_to_event(t, y, 1.0_wp, idid=idid, gval=gval, tstep=0.0_wp)
    call check('tstep=0: idid=-33', idid == -33)
-   ! input rejected by the integrator: gval is not set, and the event function
-   ! is not evaluated again (only at the initial point, before integrating)
+   ! input rejected by the integrator: the event function is not evaluated again
+   ! (only at the initial point, before integrating). note: gval is not set in this
+   ! case. it is undefined (since it is intent(out)), so its value can't be checked.
    call se%first_call()
-   t = 0.0_wp; y = y0; gval = -999.0_wp; n_geval = 0
+   t = 0.0_wp; y = y0; n_geval = 0
    call se%integrate_to_event(t, y, 2.0_wp, tstop=1.0_wp, idid=idid, gval=gval)
-   call check('input rejected by the integrator: idid=-33, gval not set', &
-              idid == -33 .and. gval == -999.0_wp .and. n_geval <= 1 .and. t == 0.0_wp)
+   call check('input rejected by the integrator: idid=-33, event function not evaluated again', &
+              idid == -33 .and. n_geval <= 1 .and. t == 0.0_wp)
    t = 1.8_wp; y = [cos(t), -sin(t)]
    call se%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gval, tstep=0.01_wp*spacing(t))
    call check('tstep lost in roundoff: idid=-33', idid == -33 .and. t == 1.8_wp)
@@ -1035,11 +1036,11 @@ program ddeabm_unit_test
    call check('invalid integration_mode: idid=-33', idid == -33)
    call sv%integrate_to_event(t, y, 1.0_wp, idid=idid, gval=gv, tstep=0.0_wp)
    call check('tstep=0: idid=-33', idid == -33)
-   call sv%first_call()   ! input rejected by the integrator: gval is not set
-   t = 0.0_wp; y = y0; gv = -999.0_wp; n_geval = 0
+   call sv%first_call()   ! input rejected by the integrator: gval is not set (undefined)
+   t = 0.0_wp; y = y0; n_geval = 0
    call sv%integrate_to_event(t, y, 2.0_wp, tstop=1.0_wp, idid=idid, gval=gv)
-   call check('input rejected by the integrator: idid=-33, gval not set', &
-              idid == -33 .and. all(gv == -999.0_wp) .and. n_geval <= 1 .and. t == 0.0_wp)
+   call check('input rejected by the integrator: idid=-33, event function not evaluated again', &
+              idid == -33 .and. n_geval <= 1 .and. t == 0.0_wp)
    t = 1.8_wp; y = [cos(t), -sin(t)]
    call sv%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gv, tstep=0.01_wp*spacing(t))
    call check('tstep lost in roundoff: idid=-33', idid == -33 .and. t == 1.8_wp)
