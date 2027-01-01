@@ -221,6 +221,11 @@ module ddeabm_module
                                              !! last root found)
       logical :: resume_pending = .false.    !! if the interval `[t_resume, t_saved]` of the
                                              !! last step has not yet been checked for events
+      logical :: root_at_resume = .false.    !! if `t_resume` is a root of the event function
+                                             !! (it can also be the `tmax` of the previous call)
+
+      real(wp) :: t_initial = 0.0_wp         !! initial time of the problem (a root there is ignored)
+      logical :: has_t_initial = .false.     !! if `t_initial` has been set
 
       procedure(event_func), pointer :: gfunc => null()  !! event function: g(t,x)=0 at event
 
@@ -265,6 +270,11 @@ module ddeabm_module
                                               !! last root found)
       logical :: resume_pending = .false.     !! if the interval `[t_resume, t_saved]` of the
                                               !! last step has not yet been checked for events
+      integer :: i_resume = 0                 !! the event function whose root was found at `t_resume`
+                                              !! (0 if `t_resume` is the `tmax` of the previous call)
+
+      real(wp) :: t_initial = 0.0_wp         !! initial time of the problem (a root there is ignored)
+      logical :: has_t_initial = .false.     !! if `t_initial` has been set
 
       procedure(event_func_vec), pointer :: gfunc => null()  !! event function: g(t,x)=0 at event
 
@@ -465,9 +475,13 @@ contains
       class is (ddeabm_with_event_class)
          if (allocated(me%x_saved)) deallocate (me%x_saved)
          me%resume_pending = .false.
+         me%has_t_initial = .false.
+         me%root_at_resume = .false.
       class is (ddeabm_with_event_class_vec)
          if (allocated(me%x_saved)) deallocate (me%x_saved)
          me%resume_pending = .false.
+         me%has_t_initial = .false.
+         me%i_resume = 0
       end select
 
    end subroutine ddeabm_new_problem
@@ -989,7 +1003,10 @@ contains
 !  Wrapper routine for [[ddeabm]], with event finding.
 !  It will integrate until `g(t,x)=0` or `t=tmax` (whichever comes first).
 !  Note that a root at the initial time is ignored (user should check for
-!  this manually)
+!  this manually). The initial time is considered to be a root if the event
+!  function is zero there (`|g|` within the root tolerance), or if it changes
+!  sign within the root tolerance (in time) of it, as it can when starting
+!  from a root located by a previous call.
 !
 !  If starting a new problem, must first call `me%first_call()`.
 !
@@ -1045,7 +1062,7 @@ contains
                                             !! in which the previous event was found is checked for events
                                             !! (using interpolation) before integration continues.
                                             !! Limitation: on that remaining interval, the event function
-                                            !! is ignored (it is zero at the start), so a second root of it
+                                            !! is ignored (it has a root at the start), so a second root of it
                                             !! within the same integration step will not be found.
 
       ! local variables:
@@ -1058,6 +1075,10 @@ contains
       real(wp) :: t2          !! final time of an interval
       integer :: mode         !! local copy of integration_mode
       logical :: first        !! flag for the first interval
+      logical :: mask         !! if the event function is to be ignored at the start of the interval
+      logical :: ignore_start !! if a root within the root tolerance (in time) of
+                              !! the initial time `t_start` is ignored
+      real(wp) :: t_start     !! the initial time of the problem (if `ignore_start`)
       logical :: fixed_step   !! if reporting at the fixed step size `tstep`
       logical :: continuing   !! local copy of optional `continue` argument
       logical :: resuming     !! if the rest of the last step must be checked first
@@ -1199,6 +1220,19 @@ contains
 
       call me%set_working_tols()
 
+      ! a root at the initial time of the problem is ignored, including a crossing
+      ! within the root tolerance (in time) of it (see locate_root). the initial time is
+      ! saved, since this call may not be the first one (e.g, if the first one was
+      ! interrupted before taking a step). a root just after any other starting
+      ! point (such as the tmax of a previous call) is a new event, and is not ignored.
+      ! note: this must be set before check_rest_of_last_step, which also uses locate_root.
+      if (me%info(1) == 0) then   ! new problem
+         me%t_initial = t
+         me%has_t_initial = .true.
+      end if
+      ignore_start = me%has_t_initial
+      t_start = me%t_initial
+
       if (resuming) then
          ! the last step was only checked for events up to the
          ! root that was found, so check the rest of it first:
@@ -1259,10 +1293,16 @@ contains
          y2 = y
          call me%gfunc(t2, y2, g2)
 
-         ! check for a root on [t1,t2] and report the points. on the first
-         ! interval, ignore a root at the initial time (or at the root
-         ! where a previous call stopped):
-         call process_interval(t1, t2, y1, y2, g1, g2, first .and. abs(g1) <= me%tol, found)
+         ! check for a root on [t1,t2] and report the points. ignore a root at the initial
+         ! time of the problem. at any other starting point, only ignore it if it is exactly
+         ! zero (it was found by a previous call): if it is only within the tolerance,
+         ! the crossing may not have occurred yet.
+         if (ignore_start .and. t1 == t_start) then
+            mask = first .and. abs(g1) <= me%tol
+         else
+            mask = first .and. g1 == 0.0_wp
+         end if
+         call process_interval(t1, t2, y1, y2, g1, g2, mask, found)
          if (found) return
 
          ! integration is finished (see ddeabm or idid codes):
@@ -1381,6 +1421,7 @@ contains
             ! a subsequent call with continue=.true. will
             ! check the rest of the step from this point:
             me%t_resume = t
+            me%root_at_resume = .true.
             me%resume_pending = .true.
          end if
 
@@ -1433,6 +1474,17 @@ contains
                           iflag=iflag, &
                           fax=ga, &
                           fbx=gb)
+         if (iflag == 0 .and. ignore_start) then
+            if (direction*(tzero - t_start) <= root_time_offset(t_start, me%tol)) then
+               ! a root at the initial time: ignore it. this is not determined
+               ! only by |g| at the initial time, since the root tolerance is
+               ! applied to the time by the root finder: at a root located by a
+               ! previous call (which can be just before the crossing), |g| can
+               ! be much larger than the tolerance if the function changes quickly.
+               found = .false.
+               return
+            end if
+         end if
          if (iflag == 0) then ! root found at tzero
             idid = 1000 ! root found
             !evaluate again to get the final state for output:
@@ -1484,8 +1536,15 @@ contains
          end if
          call me%gfunc(t2, y2, g2)
 
-         ! ignore the function if it is zero at the last root:
-         call process_interval(t1, t2, y1, y2, g1, g2, abs(g1) <= me%tol, found)
+         ! ignore the function if it has a root at t1. note that this is
+         ! not determined only by testing abs(g1) against the root tolerance:
+         ! that tolerance is applied to the time by the root finder, so
+         ! g1 can be much larger than it if the function changes quickly.
+         ! t1 can also be just before the crossing, so that the sign
+         ! change would be found again. (if t1 is the tmax of the previous
+         ! call, it is not a root, and a root just after it must be found).
+         call process_interval(t1, t2, y1, y2, g1, g2, &
+                               me%root_at_resume .or. g1 == 0.0_wp, found)
          if (found) then
             done = .true.
             return
@@ -1497,6 +1556,9 @@ contains
             y = y2
             gval = g2
             idid = 3
+            ! the next call resumes from tmax, which is not a root (unless it is
+            ! within the tolerance of the last one), so don't ignore the function there:
+            if (direction*(tmax - t1) > root_time_offset(t1, me%tol)) me%root_at_resume = .false.
             me%t_resume = tmax
             me%resume_pending = direction*(me%t_saved - tmax) > 0.0_wp
             done = .true.
@@ -1587,7 +1649,10 @@ contains
 !  Wrapper routine for [[ddeabm]], with event finding for multiple functions.
 !  It will integrate until any `g(t,x)=0` or `t=tmax` (whichever comes first).
 !  Note that a root at the initial time is ignored (user should check for
-!  this manually)
+!  this manually). The initial time is considered to be a root if the event
+!  function is zero there (`|g|` within the root tolerance), or if it changes
+!  sign within the root tolerance (in time) of it, as it can when starting
+!  from a root located by a previous call.
 !
 !  If starting a new problem, must first call `me%first_call()`.
 !
@@ -1642,8 +1707,8 @@ contains
                                                 !! point of the previous call). The rest of the integration step
                                                 !! in which the previous event was found is checked for events
                                                 !! (using interpolation) before integration continues.
-                                                !! Limitation: on that remaining interval, the event function(s)
-                                                !! that triggered the previous event are ignored (they are zero
+                                                !! Limitation: on that remaining interval, the event function
+                                                !! that triggered the previous event is ignored (it has a root
                                                 !! at the start), so a second root of the same function within
                                                 !! the same integration step will not be found. Roots of the
                                                 !! other functions are found.
@@ -1661,6 +1726,9 @@ contains
       integer :: mode         !! local copy of integration_mode
       integer :: ig           !! `gfunc` to compute in `zeroin_func`
       logical :: first        !! flag for the first interval
+      logical :: ignore_start !! if a root within the root tolerance (in time) of
+                              !! the initial time `t_start` is ignored
+      real(wp) :: t_start     !! the initial time of the problem (if `ignore_start`)
       logical :: fixed_step   !! if reporting at the fixed step size `tstep`
       logical :: continuing   !! local copy of optional `continue` argument
       logical :: resuming     !! if the rest of the last step must be checked first
@@ -1809,6 +1877,19 @@ contains
 
       call me%set_working_tols()
 
+      ! a root at the initial time of the problem is ignored, including a crossing
+      ! within the root tolerance (in time) of it (see locate_root). the initial time is
+      ! saved, since this call may not be the first one (e.g, if the first one was
+      ! interrupted before taking a step). a root just after any other starting
+      ! point (such as the tmax of a previous call) is a new event, and is not ignored.
+      ! note: this must be set before check_rest_of_last_step, which also uses locate_root.
+      if (me%info(1) == 0) then   ! new problem
+         me%t_initial = t
+         me%has_t_initial = .true.
+      end if
+      ignore_start = me%has_t_initial
+      t_start = me%t_initial
+
       if (resuming) then
          ! the last step was only checked for events up to the
          ! root that was found, so check the rest of it first:
@@ -1869,10 +1950,15 @@ contains
          y2 = y
          call me%gfunc(t2, y2, g2)
 
-         ! check for a root on [t1,t2] and report the points. on the first
-         ! interval, ignore the functions that are zero at the initial time
-         ! (or at the root where a previous call stopped):
-         mask = first .and. abs(g1) <= me%tol
+         ! check for a root on [t1,t2] and report the points. ignore a root at the initial
+         ! time of the problem. at any other starting point, only ignore it if it is exactly
+         ! zero (it was found by a previous call): if it is only within the tolerance,
+         ! the crossing may not have occurred yet.
+         if (ignore_start .and. t1 == t_start) then
+            mask = first .and. abs(g1) <= me%tol
+         else
+            mask = first .and. g1 == 0.0_wp
+         end if
          call process_interval(t1, t2, y1, y2, g1, g2, mask, found)
          if (found) return
 
@@ -1992,6 +2078,7 @@ contains
             ! a subsequent call with continue=.true. will
             ! check the rest of the step from this point:
             me%t_resume = t
+            me%i_resume = idid - 1000 ! the function with the root
             me%resume_pending = .true.
          end if
 
@@ -2068,6 +2155,17 @@ contains
                              iflag=iflag, &
                              fax=ga(i), &
                              fbx=gb(i))
+            if (iflag == 0 .and. ignore_start) then
+               if (direction*(tzero - t_start) <= root_time_offset(t_start, me%tol(i))) then
+                  ! a root at the initial time: ignore it. this is not determined
+                  ! only by |g| at the initial time, since the root tolerance is
+                  ! applied to the time by the root finder: at a root located by a
+                  ! previous call (which can be just before the crossing), |g| can
+                  ! be much larger than the tolerance if the function changes quickly.
+                  root_found(i) = .false.
+                  cycle
+               end if
+            end if
             if (iflag == 0) then ! root found at tzero
                if (ibest == 0 .or. direction*(tzero - tbest) < 0.0_wp) then
                   ! this is an earlier root so use it
@@ -2083,6 +2181,12 @@ contains
                                  trim(adjustl(istr)), 0, 0)
             end if
          end do
+
+         if (.not. any(root_found)) then
+            ! the only roots were at the initial time, and were ignored
+            found = .false.
+            return
+         end if
 
          if (ibest > 0) then
             idid = 1000 + ibest  ! root found
@@ -2133,8 +2237,20 @@ contains
          end if
          call me%gfunc(t2, y2, g2)
 
-         ! ignore the function(s) that are zero at the last root:
-         mask = abs(g1) <= me%tol
+         ! ignore the function with the root at t1. note that this is not
+         ! determined by testing abs(g1) against the root tolerance: that
+         ! tolerance is applied to the time by the root finder, so g1 can
+         ! be much larger than it if the function changes quickly. t1 can
+         ! also be just before the crossing, so that the sign change would
+         ! be found again. any other functions that are zero at t1 are also ignored.
+         ! (if t1 is the tmax of the previous call, it is not a root, and a
+         ! root just after it must be found).
+         if (me%i_resume >= 1 .and. me%i_resume <= me%n_g_eqns) then
+            mask = abs(g1) <= me%tol
+            mask(me%i_resume) = .true.
+         else
+            mask = g1 == 0.0_wp
+         end if
          call process_interval(t1, t2, y1, y2, g1, g2, mask, found)
          if (found) then
             done = .true.
@@ -2147,6 +2263,11 @@ contains
             y = y2
             gval = g2
             idid = 3
+            ! the next call resumes from tmax, which is not a root (unless it is
+            ! within the tolerance of the last one), so don't ignore the function there:
+            if (me%i_resume >= 1 .and. me%i_resume <= me%n_g_eqns) then
+               if (direction*(tmax - t1) > root_time_offset(t1, me%tol(me%i_resume))) me%i_resume = 0
+            end if
             me%t_resume = tmax
             me%resume_pending = direction*(me%t_saved - tmax) > 0.0_wp
             done = .true.
@@ -4143,6 +4264,30 @@ contains
       end subroutine lower_order
 
    end subroutine dsteps
+!*****************************************************************************************
+
+!*****************************************************************************************
+!>
+!  The largest distance in time between a root of an event function
+!  returned by the root finder and the actual crossing.
+!
+!  The root finder (Brent's method) stops when the interval containing the
+!  root satisfies `|c-b| <= 2*tol1`, where `tol1 = 2*eps*|b| + 0.5*tol`, and
+!  returns `b`. So a crossing within this distance of `t` cannot be
+!  distinguished from a root at `t`.
+
+   pure function root_time_offset(t, tol) result(dt)
+
+      implicit none
+
+      real(wp), intent(in) :: t    !! the time of the root
+      real(wp), intent(in) :: tol  !! the root tolerance (`me%tol`)
+      real(wp)             :: dt   !! the distance (>0)
+
+      dt = abs(tol) + 4.0_wp*epsilon(1.0_wp)*abs(t)
+      if (dt == 0.0_wp) dt = tiny(1.0_wp)
+
+   end function root_time_offset
 !*****************************************************************************************
 
 !*****************************************************************************************
