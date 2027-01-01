@@ -265,6 +265,7 @@ module ddeabm_module
                                               !! last root found)
       logical :: resume_pending = .false.     !! if the interval `[t_resume, t_saved]` of the
                                               !! last step has not yet been checked for events
+      integer :: i_resume = 0                 !! the event function whose root was found at `t_resume`
 
       procedure(event_func_vec), pointer :: gfunc => null()  !! event function: g(t,x)=0 at event
 
@@ -468,6 +469,7 @@ contains
       class is (ddeabm_with_event_class_vec)
          if (allocated(me%x_saved)) deallocate (me%x_saved)
          me%resume_pending = .false.
+         me%i_resume = 0
       end select
 
    end subroutine ddeabm_new_problem
@@ -1045,7 +1047,7 @@ contains
                                             !! in which the previous event was found is checked for events
                                             !! (using interpolation) before integration continues.
                                             !! Limitation: on that remaining interval, the event function
-                                            !! is ignored (it is zero at the start), so a second root of it
+                                            !! is ignored (it has a root at the start), so a second root of it
                                             !! within the same integration step will not be found.
 
       ! local variables:
@@ -1484,8 +1486,13 @@ contains
          end if
          call me%gfunc(t2, y2, g2)
 
-         ! ignore the function if it is zero at the last root:
-         call process_interval(t1, t2, y1, y2, g1, g2, abs(g1) <= me%tol, found)
+         ! ignore the function, since it has a root at t1. note that this
+         ! is not determined by testing abs(g1) against the root tolerance:
+         ! that tolerance is applied to the time by the root finder, so
+         ! g1 can be much larger than it if the function changes quickly.
+         ! t1 can also be just before the crossing, so that the sign
+         ! change would be found again.
+         call process_interval(t1, t2, y1, y2, g1, g2, .true., found)
          if (found) then
             done = .true.
             return
@@ -1642,8 +1649,8 @@ contains
                                                 !! point of the previous call). The rest of the integration step
                                                 !! in which the previous event was found is checked for events
                                                 !! (using interpolation) before integration continues.
-                                                !! Limitation: on that remaining interval, the event function(s)
-                                                !! that triggered the previous event are ignored (they are zero
+                                                !! Limitation: on that remaining interval, the event function
+                                                !! that triggered the previous event is ignored (it has a root
                                                 !! at the start), so a second root of the same function within
                                                 !! the same integration step will not be found. Roots of the
                                                 !! other functions are found.
@@ -1992,6 +1999,7 @@ contains
             ! a subsequent call with continue=.true. will
             ! check the rest of the step from this point:
             me%t_resume = t
+            me%i_resume = idid - 1000 ! the function with the root
             me%resume_pending = .true.
          end if
 
@@ -2133,8 +2141,14 @@ contains
          end if
          call me%gfunc(t2, y2, g2)
 
-         ! ignore the function(s) that are zero at the last root:
+         ! ignore the function with the root at t1. note that this is not
+         ! determined by testing abs(g1) against the root tolerance: that
+         ! tolerance is applied to the time by the root finder, so g1 can
+         ! be much larger than it if the function changes quickly. t1 can
+         ! also be just before the crossing, so that the sign change would
+         ! be found again. any other functions that are zero at t1 are also ignored.
          mask = abs(g1) <= me%tol
+         if (me%i_resume >= 1 .and. me%i_resume <= me%n_g_eqns) mask(me%i_resume) = .true.
          call process_interval(t1, t2, y1, y2, g1, g2, mask, found)
          if (found) then
             done = .true.

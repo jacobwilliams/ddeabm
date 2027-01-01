@@ -18,6 +18,7 @@ module ddeabm_regression_test_module
 
    real(wp) :: tmax_seen = -huge(1.0_wp)   !! largest `t` passed to the derivative routine
    real(wp) :: t_event2 = 0.0_wp           !! root of the second vector event function
+   real(wp) :: k_steep = 1.0_wp            !! slope factor for the steep event functions
    integer :: n_reports = 0                !! number of reported points
    real(wp), dimension(10000) :: t_reports = 0.0_wp  !! the reported times
    integer :: n_failed = 0                 !! number of failed checks
@@ -78,6 +79,25 @@ contains
       g(2) = t - t_event2
    end subroutine g_vec
 
+   subroutine g_steep(me, t, x, g)
+      !! scalar event with a fast crossing: `k_steep*x = 0` (roots at `pi/2 + k*pi`)
+      class(ddeabm_with_event_class), intent(inout) :: me
+      real(wp), intent(in) :: t
+      real(wp), dimension(:), intent(in) :: x
+      real(wp), intent(out) :: g
+      g = k_steep*x(1)
+   end subroutine g_steep
+
+   subroutine g_steep_vec(me, t, x, g, ig)
+      !! vector version of [[g_steep]] (one function)
+      class(ddeabm_with_event_class_vec), intent(inout) :: me
+      real(wp), intent(in) :: t
+      real(wp), dimension(:), intent(in) :: x
+      real(wp), dimension(:), intent(out) :: g
+      integer, intent(in), optional :: ig
+      g(1) = k_steep*x(1)
+   end subroutine g_steep_vec
+
    subroutine check(name, ok)
       !! record the result of a check
       character(len=*), intent(in) :: name
@@ -102,8 +122,13 @@ program ddeabm_regression_test
    type(ddeabm_with_event_class) :: se
    type(ddeabm_with_event_class_vec) :: sv
    real(wp) :: t, y(2), yi(2), gval, gv(2), err1, err2, t_root
-   integer :: idid, istat, i, k
-   logical :: ok
+   integer :: idid, istat, i, k, j, n
+   logical :: ok, ok_vec
+   real(wp) :: root_tol, t_vec
+   character(len=40) :: istr
+
+   real(wp), dimension(3), parameter :: k_steep_vals = [1.0e4_wp, 1.0e6_wp, 1.0e8_wp]  !! slopes for test 10
+   real(wp), dimension(3), parameter :: root_tol_vals = [1.0e-12_wp, 1.0e-8_wp, 1.0e-4_wp]  !! root tolerances for test 10
 
    real(wp), parameter :: tol = 1.0e-10_wp**pw    !! integration tolerance
    real(wp), parameter :: etol = 1.0e-8_wp**pw    !! tolerance for checking results
@@ -320,6 +345,37 @@ program ddeabm_regression_test
    t = 0.0_wp; y = y0
    call sv%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gv(1:1))
    call check('gval of the wrong size: idid=-33', idid == -33)
+
+   !-------------------------------------------------------------------
+   write (*, '(/A)') '10. continue after a fast crossing does not report the same root again'
+   ! the root finder applies the root tolerance to the time, so at the returned
+   ! root |g| can be much larger than the tolerance when g changes quickly. the
+   ! returned time can also be just before the crossing. previously, continuing
+   ! from it only ignored the function if |g| <= tolerance, so the same crossing
+   ! was found again (and again) and the integration never advanced.
+   do i = 1, size(k_steep_vals)
+      do j = 1, size(root_tol_vals)
+         k_steep = k_steep_vals(i)
+         root_tol = sc(root_tol_vals(j))
+         call se%initialize_event(2, 10000, osc, [tol], [tol], g_steep, root_tol)
+         call sv%initialize_event(2, 10000, osc, [tol], [tol], 1, g_steep_vec, [root_tol])
+         call se%first_call()
+         call sv%first_call()
+         t = 0.0_wp; y = y0
+         t_vec = 0.0_wp; yi = y0
+         ok = .true.
+         ok_vec = .true.
+         do n = 1, 6   ! roots at pi/2, 3pi/2, ..., 11pi/2
+            call se%integrate_to_event(t, y, 20.0_wp, idid=idid, gval=gval, continue=n > 1)
+            ok = ok .and. idid == 1000 .and. abs(t - (2*n - 1)*pi2) < etol + 10.0_wp*root_tol
+            call sv%integrate_to_event(t_vec, yi, 20.0_wp, idid=idid, gval=gv(1:1), continue=n > 1)
+            ok_vec = ok_vec .and. idid == 1001 .and. abs(t_vec - (2*n - 1)*pi2) < etol + 10.0_wp*root_tol
+         end do
+         write (istr, '(A,ES7.0,A,ES7.0)') 'k=', k_steep, ', root_tol=', root_tol_vals(j)
+         call check('scalar, '//trim(istr)//': 6 successive roots', ok)
+         call check('vector, '//trim(istr)//': 6 successive roots', ok_vec)
+      end do
+   end do
 
    !-------------------------------------------------------------------
    write (*, '(A)') ''
