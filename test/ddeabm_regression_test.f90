@@ -98,6 +98,25 @@ contains
       g(1) = k_steep*x(1)
    end subroutine g_steep_vec
 
+   subroutine g_fast(me, t, x, g)
+      !! scalar event with many roots in one integration step (at `k*pi/100`)
+      class(ddeabm_with_event_class), intent(inout) :: me
+      real(wp), intent(in) :: t
+      real(wp), dimension(:), intent(in) :: x
+      real(wp), intent(out) :: g
+      g = sin(100.0_wp*t)
+   end subroutine g_fast
+
+   subroutine g_fast_vec(me, t, x, g, ig)
+      !! vector version of [[g_fast]] (one function)
+      class(ddeabm_with_event_class_vec), intent(inout) :: me
+      real(wp), intent(in) :: t
+      real(wp), dimension(:), intent(in) :: x
+      real(wp), dimension(:), intent(out) :: g
+      integer, intent(in), optional :: ig
+      g(1) = sin(100.0_wp*t)
+   end subroutine g_fast_vec
+
    subroutine check(name, ok)
       !! record the result of a check
       character(len=*), intent(in) :: name
@@ -421,6 +440,42 @@ program ddeabm_regression_test
          call check('scalar and vector, '//trim(istr)//': root just after the start is found', ok)
       end do
    end do
+
+   !-------------------------------------------------------------------
+   write (*, '(/A)') '12. continue from a tmax within the last step finds a root just after it'
+   ! when a continued call stops at a tmax within the last step, that point is not
+   ! a root, so the event function must not be ignored when continuing from there.
+   ! a fixed step size is used so several roots are found in one integration step.
+   ok = .true.
+   ok_vec = .true.
+   root_tol = sc(1.0e-10_wp)
+   do n = 20, 60
+      t_root = (n + 1)*pi2/50.0_wp   ! the root after tmax
+      call se%initialize_event(2, 10000, osc, [sc(1.0e-6_wp)], [sc(1.0e-6_wp)], g_fast, root_tol)
+      call se%first_call()
+      t = 0.1_wp; y = [cos(t), -sin(t)]
+      call se%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gval, tstep=0.003_wp)
+      do while (idid == 1000 .and. t < t_root - 0.04_wp)   ! up to the root before tmax
+         call se%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gval, tstep=0.003_wp, continue=.true.)
+      end do
+      call se%integrate_to_event(t, y, t_root - 0.001_wp, idid=idid, gval=gval, tstep=0.003_wp, continue=.true.)
+      ok = ok .and. (idid == 2 .or. idid == 3)
+      call se%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gval, tstep=0.003_wp, continue=.true.)
+      ok = ok .and. idid == 1000 .and. abs(t - t_root) < etol + 10.0_wp*root_tol
+      call sv%initialize_event(2, 10000, osc, [sc(1.0e-6_wp)], [sc(1.0e-6_wp)], 1, g_fast_vec, [root_tol])
+      call sv%first_call()
+      t = 0.1_wp; y = [cos(t), -sin(t)]
+      call sv%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gv(1:1), tstep=0.003_wp)
+      do while (idid == 1001 .and. t < t_root - 0.04_wp)   ! up to the root before tmax
+         call sv%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gv(1:1), tstep=0.003_wp, continue=.true.)
+      end do
+      call sv%integrate_to_event(t, y, t_root - 0.001_wp, idid=idid, gval=gv(1:1), tstep=0.003_wp, continue=.true.)
+      ok_vec = ok_vec .and. (idid == 2 .or. idid == 3)
+      call sv%integrate_to_event(t, y, 10.0_wp, idid=idid, gval=gv(1:1), tstep=0.003_wp, continue=.true.)
+      ok_vec = ok_vec .and. idid == 1001 .and. abs(t - t_root) < etol + 10.0_wp*root_tol
+   end do
+   call check('scalar: root just after tmax is found', ok)
+   call check('vector: root just after tmax is found', ok_vec)
 
    !-------------------------------------------------------------------
    write (*, '(A)') ''

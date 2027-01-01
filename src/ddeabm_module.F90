@@ -221,6 +221,8 @@ module ddeabm_module
                                              !! last root found)
       logical :: resume_pending = .false.    !! if the interval `[t_resume, t_saved]` of the
                                              !! last step has not yet been checked for events
+      logical :: root_at_resume = .false.    !! if `t_resume` is a root of the event function
+                                             !! (it can also be the `tmax` of the previous call)
 
       procedure(event_func), pointer :: gfunc => null()  !! event function: g(t,x)=0 at event
 
@@ -266,6 +268,7 @@ module ddeabm_module
       logical :: resume_pending = .false.     !! if the interval `[t_resume, t_saved]` of the
                                               !! last step has not yet been checked for events
       integer :: i_resume = 0                 !! the event function whose root was found at `t_resume`
+                                              !! (0 if `t_resume` is the `tmax` of the previous call)
 
       procedure(event_func_vec), pointer :: gfunc => null()  !! event function: g(t,x)=0 at event
 
@@ -466,6 +469,7 @@ contains
       class is (ddeabm_with_event_class)
          if (allocated(me%x_saved)) deallocate (me%x_saved)
          me%resume_pending = .false.
+         me%root_at_resume = .false.
       class is (ddeabm_with_event_class_vec)
          if (allocated(me%x_saved)) deallocate (me%x_saved)
          me%resume_pending = .false.
@@ -1394,6 +1398,7 @@ contains
             ! a subsequent call with continue=.true. will
             ! check the rest of the step from this point:
             me%t_resume = t
+            me%root_at_resume = .true.
             me%resume_pending = .true.
          end if
 
@@ -1508,13 +1513,15 @@ contains
          end if
          call me%gfunc(t2, y2, g2)
 
-         ! ignore the function, since it has a root at t1. note that this
-         ! is not determined by testing abs(g1) against the root tolerance:
+         ! ignore the function if it has a root at t1. note that this is
+         ! not determined only by testing abs(g1) against the root tolerance:
          ! that tolerance is applied to the time by the root finder, so
          ! g1 can be much larger than it if the function changes quickly.
          ! t1 can also be just before the crossing, so that the sign
-         ! change would be found again.
-         call process_interval(t1, t2, y1, y2, g1, g2, .true., found)
+         ! change would be found again. (if t1 is the tmax of the previous
+         ! call, it is not a root, and a root just after it must be found).
+         call process_interval(t1, t2, y1, y2, g1, g2, &
+                               me%root_at_resume .or. abs(g1) <= me%tol, found)
          if (found) then
             done = .true.
             return
@@ -1526,6 +1533,9 @@ contains
             y = y2
             gval = g2
             idid = 3
+            ! the next call resumes from tmax, which is not a root (unless it is
+            ! within the tolerance of the last one), so don't ignore the function there:
+            if (direction*(tmax - t1) > root_time_offset(t1, me%tol)) me%root_at_resume = .false.
             me%t_resume = tmax
             me%resume_pending = direction*(me%t_saved - tmax) > 0.0_wp
             done = .true.
@@ -2211,6 +2221,11 @@ contains
             y = y2
             gval = g2
             idid = 3
+            ! the next call resumes from tmax, which is not a root (unless it is
+            ! within the tolerance of the last one), so don't ignore the function there:
+            if (me%i_resume >= 1 .and. me%i_resume <= me%n_g_eqns) then
+               if (direction*(tmax - t1) > root_time_offset(t1, me%tol(me%i_resume))) me%i_resume = 0
+            end if
             me%t_resume = tmax
             me%resume_pending = direction*(me%t_saved - tmax) > 0.0_wp
             done = .true.
