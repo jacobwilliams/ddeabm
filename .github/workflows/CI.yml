@@ -72,7 +72,8 @@ jobs:
       uses: codecov/codecov-action@v5
       with:
         files: build/coverage/coverage.info
-        # token: ${{ secrets.CODECOV_TOKEN }}
+        disable_search: true  # only upload the file above (not the tests and dependencies)
+        token: ${{ secrets.CODECOV_TOKEN }}
 
     - name: Build documentation
       run: ford ./ford.md --externalize
