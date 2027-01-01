@@ -205,6 +205,7 @@ program ddeabm_unit_test
    implicit none
 
    type(ddeabm_class) :: s, s2
+   type(ddeabm_class) :: s3   !! never initialized
    type(ddeabm_with_event_class) :: se
    type(ddeabm_with_event_class_vec) :: sv
    real(wp) :: t, y1(1), y(2), yi(2), gval, gv(2), tout, err, t_root, x_ref(2)
@@ -684,6 +685,15 @@ program ddeabm_unit_test
    call s2%initialize(2, 10000, deriv, [tol], [tol])
    call s2%interpolate(1.0_wp, yi)   ! before any step (prints an error message)
    call check('interpolate before any step (no istat): returns zero state', all(yi == 0.0_wp))
+   ! not initialized: the state is not allocated, and neq=0, so the output has size zero:
+   call s3%interpolate(1.0_wp, yi(1:0), istat)
+   call check('interpolate when never initialized: istat=-1', istat == -1)
+   call s%interpolate(t, yi, istat)   ! (from the integration above)
+   ok = istat == 0
+   call s%destroy()
+   call s%interpolate(t, yi(1:0), istat)
+   call check('interpolate after destroy: istat=-1', ok .and. istat == -1)
+   call s%interpolate(t, yi(1:0))   ! without istat: only prints an error message
 
    !===================================================================
    write (*, '(/A)') 'Reporting (integration_mode=2)'

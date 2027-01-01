@@ -1626,12 +1626,25 @@ contains
                                                         !! * -1 : no integration step is available
                                                         !!   to interpolate (`yc` is set to the
                                                         !!   current integrator state, which is zero
-                                                        !!   before the first call to `integrate`).
+                                                        !!   before the first call to `integrate`),
+                                                        !!   or the class has not been initialized
+                                                        !!   (`yc` has size zero, since `neq=0`).
                                                         !!
                                                         !! If not present, an error message is
                                                         !! printed in this case.
 
       if (present(istat)) istat = 0
+
+      if (.not. allocated(me%yy)) then
+         yc = 0.0_wp
+         if (present(istat)) then
+            istat = -1
+         else
+            call report_error('ddeabm_interp', &
+                              'the class has not been initialized.', 0, 0)
+         end if
+         return
+      end if
 
       ! the interpolating polynomial is not defined until a step
       ! has been taken (and the step size must be nonzero):
